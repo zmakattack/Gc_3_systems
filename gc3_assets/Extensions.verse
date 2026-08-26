@@ -79,7 +79,8 @@ participatable<public> := module:
                 set EntitiesParticipating = EntitiesParticipating + array{InPlayer}
                 JoinedEvent.Signal(InPlayer)
                 Joined(InPlayer)
-
+            else:
+                Print("Failed to join")
 
         Leave<public>(InPlayer : entity) : void =
             if (EntitiesParticipating.Find[InPlayer]):
@@ -150,10 +151,14 @@ participatable<public> := module:
 
         using { session_module }
         join_participatable_on_join_component<public> :=class<final_super>(component):
+            @editable WaitForRoundStart : logic = false
             @editable NPCsJoin : logic = false
             OnSimulate<override>()<suspends>:void =
+                if (WaitForRoundStart?):
+                    Entity.AwaitRoundStart()
                 if (Participatable := Entity.GetComponent[participatable_component]):
                     for (Player : Entity.GetPlayers(),player[Player] or NPCsJoin?):
+                        Print("Found player, joinnig")
                         Participatable.Join(Player)
                     loop:
                         Player := Entity.AwaitAgentJoin()
@@ -437,57 +442,12 @@ timer_module<public>:= module:
 
 
 
-g3_interface<public>:= interface:
-
 UI_module<public>:= module:
     using { /Fortnite.com/UI }
     using { /Verse.org/Simulation }
     using { /UnrealEngine.com/Temporary/UI }
 
 
-
-
-    UIBinding<public>(t : type) := class:
-        Func<public>: ?type{_(:t):void} = false
-        Args<public>: t
-        CancelEvent<public>: event() =event(){}
-        PressEvent<public> : event(t) = event(t){}
-        HoverEvent<public> : event(t) = event(t){}
-        UnHoverEvent<public> : event(t) = event(t){}
-        Debounce<public>: float = 0.1
-
-        Cancel<public>() : void =
-            CancelEvent.Signal()
-        Bind<public>(Button : text_button_base) : void =
-            spawn{AwaitPress(Button)}
-
-
-        AwaitPress(Button : text_button_base)<suspends>: void =
-            race:
-                CancelEvent.Await()
-                loop:
-                    Button.OnClick().Await()
-                    PressEvent.Signal(Args)
-                    #Func(Args)
-                    Sleep(Debounce)
-
-
-        Bind<public>(Button : button) : void =
-            spawn{AwaitPress(Button)}
-        AwaitPress(Button : button)<suspends>: void =
-            race:
-                CancelEvent.Await()
-                loop:
-                    Button.HighlightEvent().Await()
-                    HoverEvent.Signal(Args)
-                loop:
-                    Button.UnhighlightEvent().Await()
-                    UnHoverEvent.Signal(Args)
-                loop:
-                    Button.OnClick().Await()
-                    PressEvent.Signal(Args)
-                    #Func(Args)
-                    Sleep(Debounce)
 
     Bstack_box<public> := class:
         StackBox<public>: stack_box
@@ -602,6 +562,36 @@ session_module<public>:= module:
     using { /Verse.org/Simulation }
     using { /Verse.org/SceneGraph }
     using { /Fortnite.com/Playspaces }
+    using { /Fortnite.com/Game }
+
+    round_change_class := class:
+        Event : event()
+        var Signalled : logic = false
+        Await<public>()<suspends> : void =
+            if (not Signalled?):
+                Event.Await()
+        Signal() : void =
+            set Signalled = true
+            Print("Signal")
+            Event.Signal()
+    (Context : entity).AwaitRoundStart<public>()<suspends> : int =
+        if (FortRound := Context.GetFortRoundManager[]):
+            StartedEvent : event() = event(){}
+            C := round_change_class{Event:=StartedEvent}
+            FortRound.SubscribeRoundStarted(C.Signal)
+            C.Await()
+            FortRound.RoundNumber
+        1
+    (Context : entity).AwaitRoundStop<public>()<suspends> : int =
+        if (FortRound := Context.GetFortRoundManager[]):
+            StoppedEvent : event() = event(){}
+            C := round_change_class{Event:=StoppedEvent}
+            FortRound.SubscribeRoundEnded(C.Signal)
+            C.Await()
+            FortRound.RoundNumber
+        1
+
+
     (Context : entity).GetPlayers<public>()<transacts>: []agent =
         (Context.GetPlayspaceForEntity[].GetPlayers() or array{})
 
@@ -669,7 +659,7 @@ session_module<public>:= module:
             }
             TeamComp.SetTeam(Team)
 
-using { entity_module }
+
 entity_module<public> := module:
     using { /Verse.org/Assets }
     (InEntity : entity).UnParent<public>() : void =
@@ -774,74 +764,6 @@ entity_module<public> := module:
 
 
 
-RNG_module<public> := module:
-    custom_random(Seed : int, a : int, c : int, m : float)<decides><transacts> : int = 
-        return Mod[(a * Seed + c),Int[m]]
-
-
-
-    RNG_class<public>:= class:
-        var Seed : float = 0.0
-        DupeProtection<public>: logic = true
-        LCG()<transacts>: float =
-            a := 1664525.0
-            c := 1013904223.0
-            m := Pow(2.0,32.0)
-            set Seed = extensions_module.FMod((a*Seed + c),m)
-            return Seed/m
-
-        var ILastValue : int = -10000
-        GetInt<public>(MinVal : int, MaxVal : int)<transacts>: int =
-            for (I := 0..5):
-                RetVal := Round[Lerp(MinVal*1.0,MaxVal*1.0,LCG())] or 0
-                if (RetVal <> ILastValue or not DupeProtection?):
-                    set ILastValue = RetVal
-                    return RetVal
-
-            Val := Round[Lerp(MinVal*1.0,MaxVal*1.0,LCG())] or 0
-            set ILastValue = Val
-            return Val
-
-        SetSeed<public>(NewSeed : float) : void =
-            set Seed = NewSeed
-
-
-        var FLastValue : float = -10000.0
-        GetFloat<public>(MinVal : float, MaxVal : float)<transacts>: float =
-            for (I := 0..5):
-                RetVal := Lerp(MinVal*1.0,MaxVal*1.0,LCG())
-                if (RetVal <> FLastValue or not DupeProtection?):
-                    set FLastValue = RetVal
-                    return RetVal
-
-            Val := Lerp(MinVal*1.0,MaxVal*1.0,LCG())
-            set FLastValue = Val
-            return Val
-            
-
-
-
-
-    SeedBasedShuffle<public>(Seed : int,Input:[]t where t:type)<transacts>:[]t =
-        Len := Input.Length-1
-        a := 1664525
-        c := 1013904223
-        m := 4294967296
-        var shuffled : []t = for (i := 0..Len){
-            RI := Len-i
-            Input[RI] or Err("")
-        }
-        var s : int = Seed
-        for (I := 0..Len):
-            X := Mod[((a*s+c),m)] or 0
-            set s = X
-            J := Mod[s,(I+1)] or I
-            JVal := shuffled[J] or Err("")
-            IVal := shuffled[I] or Err("")
-            if:
-                set shuffled[J] = IVal
-                set shuffled[I] = JVal
-        return shuffled
 
 
 
@@ -867,36 +789,6 @@ spatial_module := module:
             
 
 
-    ThreePointBezierCurve<public>(P1 : vector3, P2 : vector3, P3 : vector3, T : float) : vector3 =
-        return Pow(1.0-T,2.0)*P1 + 2.0*(1.0-T)*T*P2 + Pow(T,2.0)*P3
-
-
-    QuadBezier(T : float, P0 : float, P1 : float, P2 : float)<transacts>:float=
-        return (1.0 - T) * (1.0 - T) * P0 + 2 * (1.0 - T) * T * P1 + T * T * P2
-
-    QuadBezier_3D<public>(Quality : int, Start : vector3, End : vector3, Mid : vector3):[]vector3=
-        Dist := Distance(Start, End)
-
-        X := array{Start.Forward, Mid.Forward, End.Forward}
-        Y := array{Start.Left, Mid.Left, End.Left}
-        Z := array{Start.Up, Mid.Up, End.Up}
-
-        var tX:float = 0.0
-        var tY:float = 0.0
-        var tZ:float = 0.0
-
-        var Poss : []vector3 = array{}
-
-        for (i := 1..Quality):
-            t := i * (1.0 / (Quality * 1.0))
-
-            if (_X :=QuadBezier(t, X[0], X[1], X[2]);set tX = _X) {}
-            if (_Y := QuadBezier(t, Y[0], Y[1], Y[2]);set tY = _Y) {}
-            if (_Z := QuadBezier(t, Z[0], Z[1], Z[2]);set tZ = _Z) {}
-
-            Pos := vector3{Forward:=tX, Left:=tY, Up:=tZ}
-            set Poss += array{Pos}
-        Poss
 
     (V1 : vector3).Dot<public>(V2 : vector3)<transacts> : float =
         return V1.Forward*V2.Forward + (V1.Left)*(V2.Left) + V1.Up*V2.Up
@@ -917,107 +809,6 @@ spatial_module := module:
             Forward := RHS
             Left := RHS
             Up := RHS
-    
-
-perlin_module := module:
-
-    #-------------------------------------------------------
-    #Perlin noise
-    #-------------------------------------------------------
-    vector2 := class:
-        X : float = 0.0
-        Y : float = 0.0
-
-    #Perlin noise functions and helpers
-        
-    Fade<public>(t : float)<transacts> : float =
-        return ((6.0*t - 15.0)*t+10.0)*t*t*t
-
-
-
-
-
-    GetConstantVector<public>(v :int) : vector2 =
-        h := BitAnd(v,3)
-        if (h = 0):
-            return vector2{X:=1.0, Y:=1.0}
-        else if (h = 1):
-
-            return vector2{X:=-1.0, Y:=1.0}
-        else if (h = 2):
-            return vector2{X:=-1.0, Y:=-1.0}
-        else:
-            return vector2{X:=1.0, Y:=-1.0}
-
-
-
-    (V1 : vector2).Dot<public>(V2 : vector2)<transacts> : float =
-        return V1.X*V2.X + (V1.Y)*(V2.Y)
-
-
-
-
-    #return rot{}.SetRotation(q1.Rot().Con() * q2.Rot().Con()).Quat()
-
-
-
-
-
-
-
-    Noise2D<public>(InX : float, InY : float,P : []int): float =
-        if: 
-            X := Mod[Floor[InX],256]
-            Y := Mod[Floor[InY],256]
-            xf := InX - Floor[InX] * 1.0
-            yf := InY - Floor[InY] * 1.0
-
-        then:
-            
-            topRight := vector2{X:=xf-1.0, Y:=yf-1.0}
-            topLeft := vector2{X:=xf, Y:=yf-1.0}
-            bottomRight := vector2{X:=xf-1.0, Y:=yf}
-            bottomLeft := vector2{X:=xf, Y:=yf}
-            
-            if:
-                valueTopRight := P[P[X+1]+Y+1]
-                valueTopLeft := P[P[X]+Y+1]
-                valueBottomRight := P[P[X+1]+Y]
-                valueBottomLeft := P[P[X]+Y]
-            then:
-                
-                dotTopRight := topRight.Dot(GetConstantVector(valueTopRight))
-                dotTopLeft := topLeft.Dot(GetConstantVector(valueTopLeft))
-                dotBottomRight := bottomRight.Dot(GetConstantVector(valueBottomRight))
-                dotBottomLeft := bottomLeft.Dot(GetConstantVector(valueBottomLeft))
-                
-
-                u := Fade(xf)
-                v := Fade(yf)
-                return Lerp(
-                    Lerp(dotBottomLeft, dotTopLeft,v),
-                    Lerp(dotBottomRight, dotTopRight,v),u)
-
-
-            
-        
-        return -10000.0
-
-    # Generate a random permutation of 0 to 256
-    using { /Verse.org/Random }
-    MakePermutation<public>(?Seed : ?int = false)<transacts>: []int =
-        var table : []int = array{}
-        for (i := 0..255):
-            set table += array{i}
-        if (TrueSeed := Seed?):
-            set table = SeedBasedShuffle(TrueSeed,table)
-        else:
-            set table = Shuffle(table)
-        set table = table + table
-        return table
-
-
-using { RNG_module }
 
 
 extensions_module<public>:= module:
@@ -1237,7 +1028,6 @@ extensions_module<public>:= module:
         var Result :float= ClampAxis(InCurrent)
         var Current : float = Result
         var Desired :float= ClampAxis(InDesired)
-
         if (Current > Desired):
             if ((Current - Desired) < 180.0):
                 set Result -= Min((Current - Desired), Abs(InDeltaRate))
@@ -1263,59 +1053,6 @@ extensions_module<public>:= module:
 
 
 
-    MakeRotationFromAxes<public>(
-        Forward : vector3,
-        Right : vector3,
-        Up : vector3
-    ) : rotation =
-    
-        OrthoForward := Forward.MakeUnitVector()
-    
-        OrthoRight :=
-            CrossProduct(Up, OrthoForward)
-            .MakeUnitVector()
-    
-        OrthoUp :=
-            CrossProduct(OrthoForward, OrthoRight)
-            .MakeUnitVector()
-    
-        Yaw :=
-            ArcTan(
-                OrthoForward.Left,
-                OrthoForward.Forward
-            )
-    
-        HorizontalMagnitude :=
-            Sqrt(
-                Pow(OrthoForward.Forward, 2.0)
-                + Pow(OrthoForward.Left, 2.0)
-            )
-    
-        Pitch :=
-            ArcTan(
-                OrthoForward.Up,
-                HorizontalMagnitude
-            )
-    
-        BaseRotation :=
-            MakeRotationFromYawPitchRollRadians(
-                Yaw,
-                Pitch,
-                0.0
-            )
-    
-        CurrentUp :=
-            BaseRotation.GetUpAxis()
-    
-        RollCorrection :=
-            MakeShortestRotationBetween(
-                CurrentUp,
-                OrthoUp
-            )
-    
-        return RollCorrection * BaseRotation
-
-        
 
     (A : rotation).Equals<public>(B : rotation,?Error : float = 0.004) <transacts><decides> : void =
         Distance(A.GetAxis(),B.GetAxis()) <= Error
